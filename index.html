@@ -811,8 +811,11 @@ const MP_CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/';
 // 上次哪个源跑通了就记下来，下次直接用它，不用再失败一遍
 let mpUseCdn = (() => { try { return localStorage.getItem('mpSrc') === 'cdn'; } catch (e) { return false; } })();
 
+let handsReadyAt = 0;
+
 function makeHands() {
   const base = mpUseCdn ? MP_CDN : MP_LOCAL;
+  handsReadyAt = performance.now();
   hands = new Hands({ locateFile: (f) => base + f });
   hands.setOptions({
     maxNumHands: 1,
@@ -862,8 +865,8 @@ async function pumpHands() {
       sendFail++;
       window.__lastErr = '推理失败：' + (err && (err.message || err));
       if (sendFail <= 3) console.error('手势推理失败：', err);
-      if (sendFail >= 5 && !mpUseCdn) {
-        switchGestureSource();          // 连续失败：换成 CDN 源重建一次
+      if (sendFail >= 5 && !mpUseCdn && performance.now() - handsReadyAt > 3000) {
+        switchGestureSource();          // 真的连续失败（不是刚加载）：换 CDN 源重建一次
       } else if (sendFail >= 8) {
         handErrMsg = '模型没跑起来（' + ((err && (err.message || err)) || '未知') + '）';
         setHandStatus();
