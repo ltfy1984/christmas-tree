@@ -765,12 +765,24 @@ async function startGesture() {
     throw new Error('这个浏览器不允许网页用摄像头，请换成系统浏览器打开');
   }
 
-  mediaStream = await navigator.mediaDevices.getUserMedia({
-    video: IS_MOBILE
-      ? { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } }
-      : { width: { ideal: 480 }, height: { ideal: 360 }, facingMode: 'user' },
-    audio: false
-  });
+  // 摄像头打不开时把原因分清楚：权限被拒 / 被别的程序占用 / 没有设备
+  try {
+    mediaStream = await navigator.mediaDevices.getUserMedia({
+      video: IS_MOBILE
+        ? { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } }
+        : { width: { ideal: 480 }, height: { ideal: 360 }, facingMode: 'user' },
+      audio: false
+    });
+  } catch (e) {
+    const n = (e && e.name) || '';
+    const m = (e && e.message) || '';
+    if (n === 'NotAllowedError' || n === 'SecurityError') throw new Error('摄像头权限被拒绝');
+    if (n === 'NotReadableError' || n === 'TrackStartError' || /Could not start|in use/i.test(m)) {
+      throw new Error('摄像头被别的程序占用了，关掉那个（另一个浏览器窗口/视频会议/相机）再来');
+    }
+    if (n === 'NotFoundError' || n === 'DevicesNotFoundError') throw new Error('这台电脑没找到摄像头');
+    throw new Error('摄像头打不开（' + (m || n || '未知原因') + '）');
+  }
   video.srcObject = mediaStream;
   await video.play();
   camBox.hidden = false;
@@ -942,10 +954,10 @@ document.getElementById('btnStart').addEventListener('click', () => {
   // 自动尝试一次手势；失败就把真实原因说出来，别用"没有摄像头"糊过去
   startGesture().catch((err) => {
     const msg = (err && err.message) || String(err);
-    if (err && (err.name === 'NotAllowedError' || /Permission|Denied/i.test(msg))) {
-      toast('摄像头权限被拒绝：允许摄像头后再点右下角「手势控制」重试');
+    if (/权限|拒绝/.test(msg)) {
+      toast('摄像头权限被拒绝：在浏览器里允许摄像头后，点右下角「手势控制」重试');
     } else {
-      toast('手势没开起来：' + msg + '（不接摄像头也能用手指拖动/点击）');
+      toast('手势没开起来：' + msg);
     }
   });
 });
