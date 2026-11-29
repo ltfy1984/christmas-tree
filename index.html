@@ -808,7 +808,8 @@ async function startGesture() {
    -------------------------------------------------------------------------- */
 const MP_LOCAL = new URL('mediapipe/hands/', location.href).href;
 const MP_CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/';
-let mpUseCdn = false;
+// 上次哪个源跑通了就记下来，下次直接用它，不用再失败一遍
+let mpUseCdn = (() => { try { return localStorage.getItem('mpSrc') === 'cdn'; } catch (e) { return false; } })();
 
 function makeHands() {
   const base = mpUseCdn ? MP_CDN : MP_LOCAL;
@@ -825,6 +826,7 @@ function makeHands() {
 async function switchGestureSource() {
   if (!gestureOn) return;
   mpUseCdn = true;
+  try { localStorage.setItem('mpSrc', 'cdn'); } catch (e) {}
   handErrMsg = '本地模型没加载全，正在换备用源重试…';
   setHandStatus();
   const old = hands;
