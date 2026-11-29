@@ -712,10 +712,21 @@ function setHandStatus() {
   if (html !== lastStatusHtml) { gestureTip.innerHTML = html; lastStatusHtml = html; }
 }
 
-// 送进模型的画布：先把画面缩到 320×240 再喂，手机上比直接丢 video 稳得多
+// 手机上先把画面缩到 320 宽再喂模型（iOS 直接丢 video 容易失败）；
+// 电脑上仍然原样喂 video —— 缩图会把手缩到一百来像素，识别精度明显变差
+const SEND_CANVAS = IS_MOBILE;
 const handInput = document.createElement('canvas');
 handInput.width = 320; handInput.height = 240;
 const handInputCtx = handInput.getContext('2d');
+
+// 按摄像头实际比例调整送礼画布的尺寸，避免画面被压扁
+function syncHandInputSize() {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return false;
+  const w = 320, h = Math.round(320 * vh / vw);
+  if (handInput.width !== w || handInput.height !== h) { handInput.width = w; handInput.height = h; }
+  return true;
+}
 
 let sendFail = 0;
 
@@ -767,8 +778,16 @@ async function pumpHands() {
   if (now - lastSendAt > (IS_MOBILE ? 140 : 90) && video.readyState >= 2 && video.videoWidth) {
     lastSendAt = now;
     try {
-      handInputCtx.drawImage(video, 0, 0, handInput.width, handInput.height);
-      await hands.send({ image: handInput });
+      if (SEND_CANVAS) {
+        if (syncHandInputSize()) {
+          handInputCtx.drawImage(video, 0, 0, handInput.width, handInput.height);
+          await hands.send({ image: handInput });
+        } else {
+          await hands.send({ image: video });   // 尺寸还没就绪时直接喂 video
+        }
+      } else {
+        await hands.send({ image: video });      // 电脑：原始画面，识别最准
+      }
       window.__sendOK = (window.__sendOK || 0) + 1;
       if (sendFail) { sendFail = 0; handErrMsg = ''; setHandStatus(); }
     } catch (err) {
