@@ -792,16 +792,7 @@ async function startGesture() {
   window.__sendOK = 0;
   setHandStatus();
 
-  // 用绝对地址，否则 MediaPipe 的虚拟文件系统找不到本地模型
-  const mpBase = new URL('mediapipe/hands/', location.href).href;
-  hands = new Hands({ locateFile: (f) => mpBase + f });
-  hands.setOptions({
-    maxNumHands: 1,
-    modelComplexity: 0,          // 0 = 轻量模型，速度快；识别不准可改成 1
-    minDetectionConfidence: IS_MOBILE ? 0.5 : 0.6,
-    minTrackingConfidence: IS_MOBILE ? 0.5 : 0.6
-  });
-  hands.onResults(onHands);
+  makeHands();
 
   gestureOn = true;
   sendFail = 0;
@@ -810,12 +801,46 @@ async function startGesture() {
   pumpHands();
 }
 
+/* --------------------------------------------------------------------------
+   MediaPipe 资源来源：先本地 mediapipe/hands，加载不全就自动切 CDN 重来
+   线上偶尔会出现打包模型没取全（控制台报缺 palm_detection / buffer undefined），
+   切源后不用重新申请摄像头，手势就能恢复
+   -------------------------------------------------------------------------- */
+const MP_LOCAL = new URL('mediapipe/hands/', location.href).href;
+const MP_CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/';
+let mpUseCdn = false;
+
+function makeHands() {
+  const base = mpUseCdn ? MP_CDN : MP_LOCAL;
+  hands = new Hands({ locateFile: (f) => base + f });
+  hands.setOptions({
+    maxNumHands: 1,
+    modelComplexity: 0,          // 0 = 轻量模型，速度快；识别不准可改成 1
+    minDetectionConfidence: IS_MOBILE ? 0.5 : 0.6,
+    minTrackingConfidence: IS_MOBILE ? 0.5 : 0.6
+  });
+  hands.onResults(onHands);
+}
+
+async function switchGestureSource() {
+  if (!gestureOn) return;
+  mpUseCdn = true;
+  handErrMsg = '本地模型没加载全，正在换备用源重试…';
+  setHandStatus();
+  const old = hands;
+  hands = null;
+  try { if (old) await old.close(); } catch (e) {}
+  sendFail = 0;
+  lastSendAt = 0;
+  if (gestureOn) { makeHands(); handErrMsg = ''; lastStatusHtml = ''; setHandStatus(); }
+}
+
 let lastSendAt = 0;
 async function pumpHands() {
   if (!gestureOn) return;
   const now = performance.now();
   // 电脑 90ms 推理一次，手机 140ms；手势不需要 60 帧，性能留给画面
-  if (now - lastSendAt > (IS_MOBILE ? 140 : 90) && video.readyState >= 2 && video.videoWidth) {
+  if (hands && now - lastSendAt > (IS_MOBILE ? 140 : 90) && video.readyState >= 2 && video.videoWidth) {
     lastSendAt = now;
     try {
       if (SEND_CANVAS) {
@@ -835,7 +860,9 @@ async function pumpHands() {
       sendFail++;
       window.__lastErr = '推理失败：' + (err && (err.message || err));
       if (sendFail <= 3) console.error('手势推理失败：', err);
-      if (sendFail >= 8) {
+      if (sendFail >= 5 && !mpUseCdn) {
+        switchGestureSource();          // 连续失败：换成 CDN 源重建一次
+      } else if (sendFail >= 8) {
         handErrMsg = '模型没跑起来（' + ((err && (err.message || err)) || '未知') + '）';
         setHandStatus();
       }
